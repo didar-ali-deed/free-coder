@@ -45,7 +45,7 @@ free-coder/
 Replace `YOUR-USERNAME` with your GitHub username:
 
 ``` bash
-git clone https://github.com/YOUR-USERNAME/free-coder.git
+git clone https://github.com/didar-ali-deed/free-coder.git
 cd free-coder
 ```
 
