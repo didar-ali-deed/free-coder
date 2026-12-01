@@ -125,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     ui.info("Type a task, or /help. Ctrl+C interrupts, /exit quits.\n")
     while True:
         try:
-            line = ui.ask(f"[{agent.mode}] >").strip()
+            line = ui.ask(f"{agent.mode} >").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
