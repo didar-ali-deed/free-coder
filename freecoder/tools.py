@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 MAX_OUTPUT = 10_000
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".idea", ".vscode"}
+SKIP_DIRS = {".freecoder", ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".idea", ".vscode"}
 
 READ_ONLY_TOOLS = {"list_dir", "read_file", "grep"}
 WRITE_TOOLS = {"write_file", "edit_file", "run_command"}
@@ -82,6 +82,11 @@ class Tools:
         except ValueError:
             raise ToolError(f"Path is outside the project folder: {p}")
         return path
+
+    def _check_writable(self, path: Path) -> None:
+        parts = path.relative_to(self.root).parts
+        if parts and parts[0] == ".freecoder":
+            raise ToolError("The .freecoder folder holds permission settings and cannot be modified by the agent.")
 
     def rel(self, path: Path) -> str:
         try:
@@ -170,6 +175,7 @@ class Tools:
 
     def write_file(self, path: str, content: str) -> str:
         p = self.resolve(path)
+        self._check_writable(p)
         crlf = False
         if p.exists() and not self._is_binary(p):
             _, crlf = self._read_text(p)
@@ -178,6 +184,7 @@ class Tools:
 
     def edit_file(self, path: str, old_string: str, new_string: str) -> str:
         p = self.resolve(path)
+        self._check_writable(p)
         text, crlf = self._read_text(p)
         old = old_string.replace("\r\n", "\n")
         new = new_string.replace("\r\n", "\n")
@@ -208,6 +215,7 @@ class Tools:
         if name == "run_command":
             return "run_command", args.get("command", ""), "powershell"
         p = self.resolve(args.get("path", ""))
+        self._check_writable(p)
         if name == "write_file":
             new = args.get("content", "")
             if p.exists() and not self._is_binary(p):

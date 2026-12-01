@@ -6,7 +6,7 @@ one is rate-limited or fails. The full conversation is resent on every request, 
 fallback model continues with the same context.
 
 Tools: list_dir, read_file, grep, write_file, edit_file, run_command.
-Edits and commands show a preview and ask for approval (y / n / a = always this session).
+Edits and commands show a preview and open a permission menu (see Permissions below).
 Files can only be touched inside the project folder.
 
 ## Install (Windows PowerShell)
@@ -36,11 +36,33 @@ Optional: add `run.py`'s folder to PATH, or create a PowerShell function:
 
 ## Commands inside the agent
 
-    /plan    read-only mode (investigate and plan)      /build   normal mode
-    /yes     toggle auto-approve                         /retry   retry after an error
-    /compact summarize history to save context           /clear   new conversation
-    /init    create AGENTS.md for the project            /models  show the fallback chain
-    /help    /exit
+    /plan        read-only mode (investigate and plan)    /build   normal mode
+    /fullaccess  toggle full access (no prompts)           /retry   retry after an error
+    /permissions show / '/permissions clear' saved rules   /clear   new conversation
+    /compact     summarize history to save context         /models  show the fallback chain
+    /init        create AGENTS.md for the project          /help  /exit
+
+## Permissions
+
+Before any file edit or shell command you get a menu (Up/Down + Enter, or press 1-6, Esc = deny):
+
+    Allow once
+    Allow <file edits | 'python' commands> for this session
+    Always allow <...> in this project        (saved in .freecoder/permissions.json)
+    Full access: allow everything this session
+    Deny
+    Deny and tell the model what to do instead
+
+- Reading files (list, read, grep) never asks.
+- Commands are remembered by name (`run:python`, `run:git status`). Commands with `&&`, `|`, `>`, `;`
+  can only be allowed once.
+- Destructive-looking commands (rm -rf, git reset --hard, git push --force, Remove-Item -Recurse, ...)
+  always ask, even in full access, and are never remembered.
+- The agent's file tools cannot edit `.freecoder/`.
+- Important: shell commands are NOT sandboxed. The project-folder limit applies to the file tools only.
+  Allowing a command like `python` means trusting the code the model writes. Always run the agent
+  from inside a project folder, never from your Desktop or home folder.
+- `python -m freecoder --full-access` starts with full access on.
 
 ## Changing models
 

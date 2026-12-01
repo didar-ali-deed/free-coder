@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Per-project permission settings
+.freecoder/
+
 # Python
 .venv/
 venv/

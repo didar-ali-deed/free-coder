@@ -12,7 +12,8 @@ from .models import LLM, NoModelsError, load_env
 HELP = """Commands:
   /plan       read-only mode: investigate and make a plan, no edits
   /build      normal mode (can edit files and run commands, with your approval)
-  /yes        toggle auto-approve for edits and commands
+  /fullaccess toggle full access (no prompts; destructive commands still ask)
+  /permissions  show remembered permissions; '/permissions clear' forgets them
   /retry      retry the last request after an error
   /compact    summarize the conversation to free up context
   /clear      start a fresh conversation
@@ -44,10 +45,19 @@ def handle(agent, text: str) -> bool:
         elif cmd == "/build":
             agent.mode = "build"
             ui.info("BUILD mode.")
-        elif cmd == "/yes":
+        elif cmd in ("/fullaccess", "/yes"):
             agent.auto_approve = not agent.auto_approve
-            ui.warn("Auto-approve ON: edits and commands run without asking." if agent.auto_approve
-                    else "Auto-approve OFF.")
+            ui.warn("Full access ON: edits and commands run without asking (destructive commands still ask)."
+                    if agent.auto_approve else "Full access OFF.")
+        elif cmd == "/permissions":
+            if text.split()[1:2] == ["clear"]:
+                agent.permissions.clear()
+                agent.session_allow.clear()
+                ui.info("All remembered permissions cleared.")
+            else:
+                ui.info("Full access: " + ("ON" if agent.auto_approve else "OFF"))
+                ui.info("This session: " + (", ".join(sorted(agent.session_allow)) or "(none)"))
+                ui.info("This project: " + (", ".join(sorted(agent.permissions.allow)) or "(none)"))
         elif cmd == "/clear":
             agent.clear()
             ui.info("Conversation cleared.")
@@ -88,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="freecoder", description="Free multi-model coding agent")
     ap.add_argument("prompt", nargs="*", help="run one task and exit (omit for interactive mode)")
     ap.add_argument("-C", "--dir", default=".", help="project folder (default: current folder)")
-    ap.add_argument("--yes", action="store_true", help="auto-approve edits and commands")
+    ap.add_argument("--yes", "--full-access", dest="yes", action="store_true",
+                    help="full access: no approval prompts (destructive commands still ask)")
     ap.add_argument("--version", action="version", version=f"freecoder {__version__}")
     args = ap.parse_args(argv)
 
@@ -125,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     ui.info("Type a task, or /help. Ctrl+C interrupts, /exit quits.\n")
     while True:
         try:
-            line = ui.ask(f"{agent.mode} >").strip()
+            line = ui.ask(f"[{agent.mode}] >").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0

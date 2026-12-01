@@ -6,6 +6,7 @@ import platform
 from pathlib import Path
 
 from . import ui
+from .permissions import Permissions, describe, is_dangerous, key_for
 from .tools import READ_ONLY_TOOLS, Tools, ToolError, schemas_for, truncate
 
 MAX_STEPS = 40
@@ -50,7 +51,8 @@ class Agent:
         self.messages: list[dict] = []
         self.mode = "build"
         self.auto_approve = auto_approve
-        self.always: set[str] = set()
+        self.session_allow: set[str] = set()
+        self.permissions = Permissions(self.root)
         self._last_model: str | None = None
 
     # ---- prompt --------------------------------------------------------
@@ -90,7 +92,7 @@ class Agent:
 
     def clear(self) -> None:
         self.messages.clear()
-        self.always.clear()
+        self.session_allow.clear()
 
     def compact(self) -> None:
         if not self.messages:
@@ -128,16 +130,46 @@ class Agent:
                 raise
 
     # ---- tool execution ------------------------------------------------
-    def _approve(self, name: str, args: dict) -> bool:
+    def _approve(self, name: str, args: dict) -> tuple[bool, str]:
+        """Show a preview and decide whether the action may run. Returns (allowed, note_for_model)."""
         title, body, lang = self.tools.preview(name, args)
         ui.tool_call(title, body, lang)
-        if self.auto_approve or name in self.always:
-            return True
-        ans = ui.ask("Allow? [y]es / [n]o / [a]lways this session:").strip().lower()
-        if ans in ("a", "always"):
-            self.always.add(name)
-            return True
-        return ans in ("y", "yes", "")
+
+        key = key_for(name, args)
+        dangerous = name == "run_command" and is_dangerous(args.get("command", ""))
+        if not dangerous and (self.auto_approve or (key and (key in self.session_allow or self.permissions.is_allowed(key)))):
+            return True, ""
+
+        options, actions = ["Allow once"], ["once"]
+        if dangerous:
+            ui.warn("This command looks destructive, so it is never remembered or auto-approved. Check it carefully.")
+        else:
+            if key:
+                what = describe(key)
+                options += [f"Allow {what} for this session", f"Always allow {what} in this project"]
+                actions += ["session", "project"]
+            options.append("Full access: allow everything this session")
+            actions.append("full")
+        options += ["Deny", "Deny and tell the model what to do instead"]
+        actions += ["deny", "feedback"]
+
+        action = actions[ui.choose("Allow this action?", options, cancel=actions.index("deny"))]
+        if action == "once":
+            return True, ""
+        if action == "session":
+            self.session_allow.add(key)
+            return True, ""
+        if action == "project":
+            self.permissions.add(key)
+            ui.info(f"Saved to {self.permissions.path}")
+            return True, ""
+        if action == "full":
+            self.auto_approve = True
+            ui.warn("Full access ON for this session (destructive commands still ask). Turn off with /fullaccess.")
+            return True, ""
+        if action == "feedback":
+            return False, ui.ask("What should it do instead?").strip()
+        return False, ""
 
     def _execute(self, call) -> str:
         name = call.function.name
@@ -153,8 +185,11 @@ class Agent:
             if name in READ_ONLY_TOOLS:
                 short = ", ".join(f"{k}={str(v)[:50]}" for k, v in args.items())
                 ui.info(f"-> {name}({short})")
-            elif not self._approve(name, args):
-                return "The user denied this action. Ask what they would like instead."
+            else:
+                allowed, note = self._approve(name, args)
+                if not allowed:
+                    return "The user denied this action." + (
+                        f" The user says: {note}" if note else " Ask what they would like instead.")
             result = self.tools.run(name, args)
         except ToolError as e:
             result = f"Error: {e}"
