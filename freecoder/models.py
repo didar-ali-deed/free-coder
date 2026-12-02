@@ -19,12 +19,11 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 # Free-tier model ids change often. Override without touching code by creating
 # a models.json next to this project (see README).
 DEFAULT_CANDIDATES = [
-    {"model": "gemini/gemini-3.5-flash", "key_env": "GEMINI_API_KEY"},
+    {"model": "gemini/gemini-3.6-flash", "key_env": "GEMINI_API_KEY"},
     {"model": "openrouter/openrouter/free", "key_env": "OPENROUTER_API_KEY"},
     {"model": "mistral/mistral-large-latest", "key_env": "MISTRAL_API_KEY"},
     {"model": "groq/openai/gpt-oss-120b", "key_env": "GROQ_API_KEY"},
     {"model": "groq/llama-3.3-70b-versatile", "key_env": "GROQ_API_KEY"},
-    {"model": "openrouter/openrouter/free", "key_env": "OPENROUTER_API_KEY"},
 ]
 
 
@@ -58,24 +57,40 @@ def load_env() -> list[str]:
 def load_candidates() -> list[dict]:
     for path in (Path.cwd() / "models.json", PROJECT_DIR / "models.json"):
         if path.exists():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return [{"model": d["model"], "key_env": d["key_env"]} for d in data]
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as e:
+                raise NoModelsError(f"Could not read {path}: {e}") from e
+            if not isinstance(data, list) or not data:
+                raise NoModelsError(f"{path} must contain a non-empty JSON array of model entries.")
+            candidates = []
+            for index, entry in enumerate(data, 1):
+                if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("model"), str) or not entry["model"].strip()
+                        or not isinstance(entry.get("key_env"), str) or not entry["key_env"].strip()):
+                    raise NoModelsError(
+                        f"Invalid model entry {index} in {path}; each entry needs non-empty string fields 'model' and 'key_env'."
+                    )
+                candidates.append({"model": entry["model"].strip(), "key_env": entry["key_env"].strip()})
+            return candidates
     return DEFAULT_CANDIDATES
 
 
 def active_chain() -> list[dict]:
-    return [c for c in load_candidates() if os.environ.get(c["key_env"])]
+    return [c for c in load_candidates() if os.environ.get(c["key_env"], "").strip()]
 
 
 class LLM:
     """Thin wrapper: one `chat()` call that automatically falls back across models."""
 
     def __init__(self, chain: list[dict] | None = None):
-        self.chain = chain if chain is not None else active_chain()
+        candidates = load_candidates() if chain is None else chain
+        self.chain = [c for c in candidates if os.environ.get(c["key_env"], "").strip()]
         if not self.chain:
+            key_names = sorted({c["key_env"] for c in candidates})
             raise NoModelsError(
-                "No API keys found. Add at least one of OPENROUTER_API_KEY, GROQ_API_KEY, "
-                "GEMINI_API_KEY, MISTRAL_API_KEY to your .env file."
+                "No configured API key values found. Set one of these variables in your environment or .env: "
+                + ", ".join(key_names)
             )
         import litellm
         from litellm import Router
