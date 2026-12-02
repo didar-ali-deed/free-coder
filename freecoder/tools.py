@@ -19,10 +19,18 @@ class ToolError(Exception):
 
 
 def truncate(text: str, limit: int = MAX_OUTPUT) -> str:
+    limit = max(0, int(limit))
     if len(text) <= limit:
         return text
-    half = limit // 2
-    return f"{text[:half]}\n... [{len(text) - limit} characters truncated] ...\n{text[-half:]}"
+    if limit == 0:
+        return ""
+    marker = "\n... output truncated ...\n"
+    if len(marker) >= limit:
+        return marker[:limit]
+    available = limit - len(marker)
+    left = (available + 1) // 2
+    right = available - left
+    return text[:left] + marker + (text[-right:] if right else "")
 
 
 def _schema(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -39,7 +47,7 @@ def _schema(name: str, description: str, properties: dict, required: list[str]) 
 TOOL_SCHEMAS = [
     _schema("list_dir", "List files and folders in a directory.",
             {"path": {"type": "string", "description": "Directory, relative to project root. Default '.'"}}, []),
-    _schema("read_file", "Read a text file. Returns numbered lines.",
+    _schema("read_file", "Read a UTF-8 text file as numbered lines. Use start_line and end_line to page through large files.",
             {"path": {"type": "string"},
              "start_line": {"type": "integer", "description": "1-based first line (optional)"},
              "end_line": {"type": "integer", "description": "1-based last line (optional)"}},
@@ -110,7 +118,10 @@ class Tools:
             raise ToolError(f"{self.rel(path)} is a directory")
         if self._is_binary(path):
             raise ToolError(f"{self.rel(path)} looks like a binary file")
-        raw = path.read_bytes().decode("utf-8", errors="replace")
+        try:
+            raw = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ToolError(f"{self.rel(path)} is not valid UTF-8 text; refusing to read or rewrite it as text.") from e
         crlf = "\r\n" in raw
         return raw.replace("\r\n", "\n"), crlf
 
@@ -127,14 +138,15 @@ class Tools:
         if not p.is_dir():
             raise ToolError(f"Not a directory: {path}")
         entries = sorted(p.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        lines = [e.name + ("/" if e.is_dir() else "") for e in entries if e.name not in SKIP_DIRS]
+        visible = [e for e in entries if e.name not in SKIP_DIRS]
+        lines = [e.name + ("/" if e.is_dir() else "") for e in visible]
         if len(lines) > 200:
-            lines = lines[:200] + [f"... ({len(entries) - 200} more)"]
+            lines = lines[:200] + [f"... ({len(visible) - 200} more)"]
         return "\n".join(lines) or "(empty)"
 
     def read_file(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
         text, _ = self._read_text(self.resolve(path))
-        lines = text.split("\n")
+        lines = text.splitlines() or ([""] if not text else [])
         start = max(1, int(start_line or 1))
         end = min(len(lines), int(end_line or start + 1999))
         body = "\n".join(f"{i}\t{lines[i - 1]}" for i in range(start, end + 1))
@@ -177,7 +189,9 @@ class Tools:
         p = self.resolve(path)
         self._check_writable(p)
         crlf = False
-        if p.exists() and not self._is_binary(p):
+        if p.exists():
+            if self._is_binary(p):
+                raise ToolError(f"{self.rel(p)} looks binary; refusing to overwrite it as text.")
             _, crlf = self._read_text(p)
         self._write_text(p, content, crlf)
         return f"Wrote {content.count(chr(10)) + 1} lines to {self.rel(p)}"
@@ -200,9 +214,15 @@ class Tools:
 
     def run_command(self, command: str, timeout: int = 60) -> str:
         try:
+            timeout = int(timeout or 60)
+        except (TypeError, ValueError) as e:
+            raise ToolError("timeout must be a positive number of seconds") from e
+        if timeout < 1 or timeout > 3600:
+            raise ToolError("timeout must be between 1 and 3600 seconds")
+        try:
             r = subprocess.run(
                 command, shell=True, cwd=self.root, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=int(timeout or 60),
+                encoding="utf-8", errors="replace", timeout=timeout,
             )
         except subprocess.TimeoutExpired:
             return f"Command timed out after {timeout}s."
@@ -213,7 +233,10 @@ class Tools:
     def preview(self, name: str, args: dict) -> tuple[str, str, str]:
         """Return (title, body, language) describing what a write tool is about to do."""
         if name == "run_command":
-            return "run_command", args.get("command", ""), "powershell"
+            body = (f"Working directory: {self.root}\n"
+                    f"Timeout: {args.get('timeout', 60)} seconds\n\n"
+                    f"{args.get('command', '')}")
+            return "run_command (system shell)", body, "text"
         p = self.resolve(args.get("path", ""))
         self._check_writable(p)
         if name == "write_file":
