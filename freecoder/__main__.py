@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, ui
-from .models import LLM, NoModelsError, load_env
+from .models import LLM, NoModelsError, load_candidates, load_env
 
 HELP = """Commands:
   /plan       read-only mode: investigate and make a plan, no edits
@@ -84,14 +84,17 @@ def handle(agent, text: str) -> bool:
     return True
 
 
-def run_safely(agent, text: str | None) -> None:
+def run_safely(agent, text: str | None) -> bool:
     try:
         agent.run_turn(text)
+        return True
     except KeyboardInterrupt:
         ui.warn("\nInterrupted.")
+        return False
     except Exception as e:  # noqa: BLE001
         ui.error(f"Request failed on every model: {short_error(e)}")
         ui.info("Check your keys / model ids (see README). Type /retry to try again.")
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,6 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         ui.error(str(e))
         return 1
 
+    for candidate in load_candidates():
+        if not os.environ.get(candidate["key_env"], "").strip():
+            ui.warn(f"Skipping {candidate['model']}: {candidate['key_env']} is not configured.")
+
     from .agent import Agent
 
     agent = Agent(llm, root, auto_approve=args.yes)
@@ -130,8 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     ui.info("models: " + " > ".join(m.split("/", 1)[0] + ":" + m.split("/")[-1] for m in llm.describe()))
 
     if args.prompt:
-        run_safely(agent, " ".join(args.prompt))
-        return 0
+        return 0 if run_safely(agent, " ".join(args.prompt)) else 1
 
     ui.info("Type a task, or /help. Ctrl+C interrupts, /exit quits.\n")
     while True:

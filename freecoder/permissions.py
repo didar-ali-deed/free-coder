@@ -17,14 +17,12 @@ TWO_WORD = {"git", "npm", "npx", "pnpm", "yarn", "pip", "uv", "cargo", "docker",
 _COMPOUND = re.compile(r"(&&|\|\||[;|&<>`]|\$\()")
 
 _DANGEROUS = [re.compile(p, re.IGNORECASE) for p in (
-    r"\brm\s+(-\w*[rf]|--recursive|--force)",
-    r"\b(del|erase)\b.*(/s|/q|/f)",
-    r"\b(rmdir|rd)\b.*/s",
-    r"remove-item.*-(recurse|force)",
+    r"\b(rm|unlink|del|erase|rd|rmdir|ri|remove-item)\b",
+    r"\b(clear-content|clear-item)\b",
     r"\bformat\b\s+[a-z]:",
-    r"git\s+reset\s+--hard",
-    r"git\s+clean\b",
-    r"git\s+push\b.*(--force|-f\b)",
+    r"git\s+reset\b.*(--hard|-{1,2}hard)",
+    r"git\s+clean\b(?!\s+-n\b)",
+    r"git\s+push\b.*(--force(?:-with-lease)?|-f\b|\s+\+[^\s]+)",
     r"\bshutdown\b|\brestart-computer\b",
     r"\bmkfs\b|\bdd\s+if=",
     r"(curl|wget|iwr|invoke-webrequest).*\|\s*(sh|bash|iex|invoke-expression)",
@@ -37,7 +35,13 @@ _DANGEROUS = [re.compile(p, re.IGNORECASE) for p in (
 
 
 def is_dangerous(command: str) -> bool:
-    return any(rx.search(command) for rx in _DANGEROUS)
+    # Shell composition and nested shells are hard to classify safely with
+    # regex alone, so require a fresh approval even when full access is on.
+    indirect = bool(_COMPOUND.search(command)) or bool(re.search(
+        r"\b(powershell|pwsh|cmd|bash|sh|python(?:3)?|node|perl|ruby)(?:\.exe)?\b.*(?:-command|-c\b|/c\b|-e\b|-encodedcommand|-enc\b)",
+        command, re.IGNORECASE,
+    ))
+    return indirect or any(rx.search(command) for rx in _DANGEROUS)
 
 
 def key_for(name: str, args: dict) -> str | None:
