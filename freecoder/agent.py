@@ -76,19 +76,42 @@ class Agent:
         return sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or [])) for m in self.messages)
 
     def trim(self, limit: int = HISTORY_LIMIT_CHARS) -> None:
-        """Keep history under `limit` characters: shrink old tool outputs, then drop oldest turns."""
-        if self._total_chars() <= limit:
+        """Bound history while keeping the newest request and complete tool-call groups."""
+        if limit <= 0 or self._total_chars() <= limit:
             return
-        for m in self.messages[:-6]:
-            if m.get("role") == "tool" and len(m.get("content") or "") > 300:
-                m["content"] = "[old tool output trimmed to save context]"
-                if self._total_chars() <= limit:
-                    return
+
+        # Remove complete old turns first to keep the current request intact.
         while self._total_chars() > limit:
-            nxt = next((i for i, m in enumerate(self.messages) if i > 0 and m.get("role") == "user"), None)
-            if nxt is None:
+            next_user = next((i for i, m in enumerate(self.messages)
+                              if i > 0 and m.get("role") == "user"), None)
+            if next_user is None:
                 break
-            del self.messages[:nxt]   # always start again at a user message so tool pairs stay valid
+            del self.messages[:next_user]
+
+        # Bound individual payloads. In particular, a single recent tool
+        # result or pasted user request must not make the context retry useless.
+        for message in self.messages:
+            content = message.get("content")
+            if isinstance(content, str) and len(content) > limit // 2:
+                message["content"] = truncate(content, limit // 2)
+            for call in message.get("tool_calls") or []:
+                function = call.get("function") or {}
+                arguments = function.get("arguments")
+                if isinstance(arguments, str) and len(arguments) > min(8000, limit // 4):
+                    function["arguments"] = truncate(arguments, min(8000, limit // 4))
+
+        # One unusually large current turn can still exceed the budget after
+        # old turns are gone; shrink its message payloads to fit approximately.
+        if self._total_chars() > limit:
+            excess = self._total_chars() - limit
+            for message in self.messages:
+                content = message.get("content")
+                if isinstance(content, str) and content:
+                    keep = max(0, len(content) - excess - 32)
+                    message["content"] = truncate(content, keep) if keep else "[content trimmed to fit model context]"
+                    excess = self._total_chars() - limit
+                    if excess <= 0:
+                        break
 
     def clear(self) -> None:
         self.messages.clear()
@@ -142,7 +165,7 @@ class Agent:
 
         options, actions = ["Allow once"], ["once"]
         if dangerous:
-            ui.warn("This command looks destructive, so it is never remembered or auto-approved. Check it carefully.")
+            ui.warn("This command may be destructive or indirect, so it is never remembered or auto-approved. Check it carefully.")
         else:
             if key:
                 what = describe(key)
