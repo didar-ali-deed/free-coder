@@ -69,8 +69,11 @@ source .venv/bin/activate
 
 ``` bash
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -e .
 ```
+
+This installs the `freecoder` and `fcode` commands. To install dependencies
+without installing the command, use `python -m pip install -r requirements.txt`.
 
 ### 4. Configure environment variables
 
@@ -110,7 +113,29 @@ fcode
 
 Review the permission settings and tool behavior before allowing the
 assistant to execute commands or modify files. Keep sensitive
-credentials in environment variables.
+credentials in environment variables. `--yes` still asks before deletion,
+force operations, shell command chains, and nested command interpreters. Each
+command preview shows its working directory and timeout. Large files can be
+read in numbered line ranges; binary and invalid UTF-8 files are not rewritten
+as text.
+
+### Choose models
+
+Free Coder uses the built-in fallback chain for the API keys you configure.
+To choose different LiteLLM model IDs, create `models.json` in the project
+folder (or the folder you run Free Coder from):
+
+``` json
+[
+  {"model": "gemini/gemini-3.6-flash", "key_env": "GEMINI_API_KEY"},
+  {"model": "groq/llama-3.3-70b-versatile", "key_env": "GROQ_API_KEY"}
+]
+```
+
+Entries are tried in order, and entries without a configured key are skipped.
+Each entry needs non-empty `model` and `key_env` strings. Model availability
+and provider IDs can change; check your provider's current model list if a
+request fails.
 
 ## Contributing
 
@@ -121,6 +146,8 @@ Contributions, bug reports, and suggestions are welcome.
 3.  Make your changes.
 4.  Test your changes.
 5.  Submit a pull request.
+
+Run the test suite with `python -m unittest discover -s tests`.
 
 ## License
 
